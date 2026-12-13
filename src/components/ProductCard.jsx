@@ -1,0 +1,4 @@
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, MapPin } from 'lucide-react';
+import { formatPrice } from '../data/products';
+export default function ProductCard({ product, index = 0 }) { return <article className="product-card" style={{'--delay': `${index * 55}ms`}}><Link to={`/product/${product.slug}`} className="product-image-wrap"><img src={product.image} alt={product.name} loading="lazy"/><span className="product-tag">{product.category}</span><span className="image-arrow"><ArrowUpRight size={19}/></span></Link><div className="product-card-body"><div className="product-place"><MapPin size={13}/>{product.state}</div><Link to={`/product/${product.slug}`} className="product-name">{product.name}</Link><div className="product-card-bottom"><strong>{formatPrice(product.price)}</strong><Link to={`/product/${product.slug}`} className="text-link">Discover <ArrowUpRight size={14}/></Link></div></div></article>; }

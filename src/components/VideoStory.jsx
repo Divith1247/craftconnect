@@ -1,0 +1,6 @@
+import { Play, ExternalLink, Film } from 'lucide-react';
+export default function VideoStory({ product }) {
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(product.videoSearch || `${product.name} making process`)}`;
+  if (product.videoId) return <div className="video-frame"><iframe src={`https://www.youtube-nocookie.com/embed/${product.videoId}?rel=0`} title={`${product.name} craft video`} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen/></div>;
+  return <div className="video-placeholder" style={{backgroundImage: `linear-gradient(90deg,rgba(25,29,24,.78),rgba(25,29,24,.24)),url(${product.image})`}}><div className="video-placeholder-content"><span className="video-kicker"><Film size={15}/> THE CRAFT FILM</span><span className="play-circle"><Play size={25} fill="currentColor"/></span><h3>See how {product.name.toLowerCase()} comes to life.</h3><p>Watch artisans, techniques and traditions behind this craft.</p><a className="button button-light" href={searchUrl} target="_blank" rel="noreferrer">Find craft videos <ExternalLink size={16}/></a></div><span className="video-note">Add your selected video ID in src/data/products.js to embed it here.</span></div>;
+}

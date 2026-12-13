@@ -1,0 +1,9 @@
+import { useMemo, useState } from 'react';
+import { Search, SlidersHorizontal } from 'lucide-react';
+import { categories, products } from '../data/products';
+import ProductCard from '../components/ProductCard';
+export default function Collection() {
+  const [category, setCategory] = useState('All'); const [search, setSearch] = useState('');
+  const filtered = useMemo(() => products.filter((p) => (category === 'All' || p.category === category) && `${p.name} ${p.state} ${p.origin} ${p.art}`.toLowerCase().includes(search.toLowerCase())), [category, search]);
+  return <main className="page-shell"><section className="page-hero container"><span className="section-index">THE COLLECTION / 12 STORIES</span><h1>Made in India.<br/><em>Made to be remembered.</em></h1><p>From colourful woodcraft to intricate textiles, explore the skill and stories of India's handmade traditions.</p></section><section className="container collection-area"><div className="collection-tools"><div className="filter-pills"><SlidersHorizontal size={16}/>{categories.map((c) => <button key={c} onClick={() => setCategory(c)} className={category === c ? 'filter-pill active' : 'filter-pill'}>{c}</button>)}</div><label className="search-box"><Search size={17}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search crafts, states, art forms..."/></label></div><div className="collection-count">Showing <strong>{filtered.length}</strong> of 12 handcrafted stories</div>{filtered.length ? <div className="product-grid collection-grid">{filtered.map((p, i) => <ProductCard key={p.id} product={p} index={i}/>)}</div> : <div className="empty-state"><h3>No crafts found</h3><p>Try another search or choose a different category.</p><button className="button button-dark" onClick={() => {setSearch('');setCategory('All')}}>Clear filters</button></div>}</section></main>;
+}
