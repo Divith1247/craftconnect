@@ -1,8 +1,5 @@
 {
   "name": "CraftConnect — Indian Handicraft Storytelling Marketplace",
   "description": "Discover the stories, origins and artistry behind India's beautiful handmade crafts.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "requestFramePermissions": []
 }

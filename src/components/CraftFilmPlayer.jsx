@@ -18,8 +18,9 @@ import { formatTime } from '../data/craftFilms';
 const ttsAudioUrlCache = new Map();
 const ttsInFlight = new Map();
 
-async function fetchIndianMaleAudioUrl(text) {
-  const key = text.trim();
+async function fetchIndianMaleAudioUrl(slug, sceneId, text) {
+  const staticPath = `/audio/narration/${slug}/${sceneId}.mp3`;
+  const key = `${staticPath}::${text.trim()}`;
   const cached = ttsAudioUrlCache.get(key);
   if (cached) return cached;
 
@@ -27,10 +28,23 @@ async function fetchIndianMaleAudioUrl(text) {
   if (existing) return existing;
 
   const promise = (async () => {
+    // 1. Try pre-generated studio-quality en-IN-PrabhatNeural narration clip
+    try {
+      const staticRes = await fetch(staticPath);
+      const contentType = staticRes.headers.get('content-type') || '';
+      if (staticRes.ok && contentType.startsWith('audio/')) {
+        ttsAudioUrlCache.set(key, staticPath);
+        return staticPath;
+      }
+    } catch {
+      // Fall through to live /api/tts synthesis for any future film
+    }
+
+    // 2. Fallback to live server synthesis using the exact same en-IN-PrabhatNeural voice
     const response = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: key })
+      body: JSON.stringify({ text: text.trim() })
     });
 
     if (!response.ok) {
@@ -95,7 +109,7 @@ export default function CraftFilmPlayer({
   const [isMuted, setIsMuted] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [speechSupported] = useState(true);
-  const [voiceLabel, setVoiceLabel] = useState('Charon — Indian English (Male)');
+  const [voiceLabel, setVoiceLabel] = useState('Prabhat — Indian English (Male)');
 
   const rafRef = useRef(null);
   const lastTickRef = useRef(null);
@@ -159,12 +173,12 @@ export default function CraftFilmPlayer({
     // Quietly pre-warm the next chapter so scene transitions play seamlessly
     const nextScene = film.scenes[index + 1];
     if (nextScene) {
-      fetchIndianMaleAudioUrl(nextScene.narration).catch(() => {});
+      fetchIndianMaleAudioUrl(product.slug, nextScene.id, nextScene.narration).catch(() => {});
     }
 
     try {
-      setVoiceLabel('Charon — Indian English (Male)');
-      const url = await fetchIndianMaleAudioUrl(scene.narration);
+      setVoiceLabel('Prabhat — Indian English (Male)');
+      const url = await fetchIndianMaleAudioUrl(product.slug, scene.id, scene.narration);
       if (ttsRequestIdRef.current !== requestId) return;
 
       if (!audioRef.current) {

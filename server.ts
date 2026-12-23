@@ -1,9 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import express from "express";
-import { GoogleGenAI } from "@google/genai";
+
+const require = createRequire(import.meta.url);
+const { EdgeTTS } = require("node-edge-tts");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,27 +16,19 @@ const HOST = "0.0.0.0";
 const IS_PROD = process.env.NODE_ENV === "production";
 const CACHE_DIR = path.join(__dirname, ".tts-cache");
 
-// Consistent single narrator profile used across every existing and future CraftConnect film
+// Single consistent natural Indian English male narrator used across all existing and future films
 export const NARRATOR_CONFIG = {
-  model: "gemini-3.8-flash-lite-tts",
+  engine: "edge-neural-tts",
   language: "en-IN",
-  voice: "Charon",
-  style:
-    "Natural, warm, professional, and friendly Indian male documentary narrator with a clear Indian English accent and natural Indian English pronunciation. Speak at a steady medium pace with crisp articulation, engaging tone, and gentle warmth suitable for an Indian audience.",
+  voice: "en-IN-PrabhatNeural",
+  displayName: "Prabhat",
+  accent: "Indian English (Male)",
+  rate: "0%",
+  pitch: "default",
+  outputFormat: "audio-24khz-48kbitrate-mono-mp3",
 } as const;
 
-const VOICE_PROFILE_ID = `${NARRATOR_CONFIG.model}:${NARRATOR_CONFIG.language}:${NARRATOR_CONFIG.voice}:${NARRATOR_CONFIG.style}`;
-
-// Dedicated v1beta audio client per @google/genai TTS requirements
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: "v1beta",
-  httpOptions: {
-    headers: {
-      "User-Agent": "aistudio-build",
-    },
-  },
-});
+const VOICE_PROFILE_ID = `${NARRATOR_CONFIG.voice}:${NARRATOR_CONFIG.language}:${NARRATOR_CONFIG.rate}:${NARRATOR_CONFIG.pitch}`;
 
 const memoryCache = new Map<string, Buffer>();
 const inFlight = new Map<string, Promise<Buffer>>();
@@ -54,10 +49,10 @@ function getCacheKey(text: string): string {
 function readCachedAudio(key: string): Buffer | null {
   const mem = memoryCache.get(key);
   if (mem) return mem;
-  const filePath = path.join(CACHE_DIR, `${key}.wav`);
+  const filePath = path.join(CACHE_DIR, `${key}.mp3`);
   if (fs.existsSync(filePath)) {
     const buf = fs.readFileSync(filePath);
-    if (buf.length > 44) {
+    if (buf.length > 500) {
       memoryCache.set(key, buf);
       return buf;
     }
@@ -69,21 +64,13 @@ function writeCachedAudio(key: string, buf: Buffer) {
   memoryCache.set(key, buf);
   try {
     ensureCacheDir();
-    fs.writeFileSync(path.join(CACHE_DIR, `${key}.wav`), buf);
+    fs.writeFileSync(path.join(CACHE_DIR, `${key}.mp3`), buf);
   } catch {
     // Ephemeral disk fallback — memoryCache still serves instant replays
   }
 }
 
 async function synthesizeIndianMaleNarration(text: string): Promise<Buffer> {
-  if (!process.env.GEMINI_API_KEY) {
-    const err = new Error(
-      "Voice narration service is not configured yet (missing GEMINI_API_KEY)."
-    ) as Error & { status?: number };
-    err.status = 503;
-    throw err;
-  }
-
   const key = getCacheKey(text);
   const cached = readCachedAudio(key);
   if (cached) return cached;
@@ -92,44 +79,34 @@ async function synthesizeIndianMaleNarration(text: string): Promise<Buffer> {
   if (existingPromise) return existingPromise;
 
   const job = (async () => {
-    const interaction = await audioAi.interactions.create({
-      model: NARRATOR_CONFIG.model,
-      input: [
-        {
-          type: "text",
-          text: text.trim(),
-          annotations: [
-            {
-              type: "speech_metadata",
-              style: NARRATOR_CONFIG.style,
-            },
-          ],
-        },
-      ],
-      response_format: { type: "audio" },
-      generation_config: {
-        speech_config: [
-          {
-            language: NARRATOR_CONFIG.language,
-            voice: NARRATOR_CONFIG.voice,
-          },
-        ],
-      },
-      store: false,
-    });
-
-    const base64Data = interaction.output_audio?.data;
-    if (!base64Data) {
-      const err = new Error(
-        "The narration service returned no audio data."
-      ) as Error & { status?: number };
-      err.status = 502;
-      throw err;
+    ensureCacheDir();
+    const tmpPath = path.join(
+      CACHE_DIR,
+      `tmp-${key}-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`
+    );
+    try {
+      const tts = new EdgeTTS({
+        voice: NARRATOR_CONFIG.voice,
+        lang: NARRATOR_CONFIG.language,
+        outputFormat: NARRATOR_CONFIG.outputFormat,
+        rate: NARRATOR_CONFIG.rate,
+        pitch: NARRATOR_CONFIG.pitch,
+        timeout: 25000,
+      });
+      await tts.ttsPromise(text.trim(), tmpPath);
+      const mp3Buffer = fs.readFileSync(tmpPath);
+      if (mp3Buffer.length < 500) {
+        throw new Error("The narration service returned empty audio.");
+      }
+      writeCachedAudio(key, mp3Buffer);
+      return mp3Buffer;
+    } finally {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup errors
+      }
     }
-
-    const wavBuffer = Buffer.from(base64Data, "base64");
-    writeCachedAudio(key, wavBuffer);
-    return wavBuffer;
   })();
 
   inFlight.set(key, job);
@@ -147,10 +124,12 @@ async function startServer() {
 
   app.get("/api/tts/profile", (_req, res) => {
     res.json({
-      model: NARRATOR_CONFIG.model,
+      engine: NARRATOR_CONFIG.engine,
       language: NARRATOR_CONFIG.language,
       voice: NARRATOR_CONFIG.voice,
-      accent: "Indian English (Male)",
+      displayName: NARRATOR_CONFIG.displayName,
+      accent: NARRATOR_CONFIG.accent,
+      rate: NARRATOR_CONFIG.rate,
     });
   });
 
@@ -166,23 +145,19 @@ async function startServer() {
     }
 
     try {
-      const wavBuffer = await synthesizeIndianMaleNarration(rawText);
-      res.setHeader("Content-Type", "audio/wav");
-      res.setHeader("Content-Length", String(wavBuffer.length));
+      const mp3Buffer = await synthesizeIndianMaleNarration(rawText);
+      res.setHeader("Content-Type", "audio/mpeg");
+      res.setHeader("Content-Length", String(mp3Buffer.length));
       res.setHeader("Cache-Control", "public, max-age=86400");
-      res.setHeader("X-CraftConnect-Voice", `${NARRATOR_CONFIG.voice}-${NARRATOR_CONFIG.language}`);
-      res.status(200).send(wavBuffer);
+      res.setHeader("X-CraftConnect-Voice", NARRATOR_CONFIG.voice);
+      res.status(200).send(mp3Buffer);
     } catch (err: unknown) {
-      const status =
-        typeof (err as { status?: number })?.status === "number"
-          ? (err as { status: number }).status
-          : 500;
       const message =
         err instanceof Error
           ? err.message
           : "Unable to generate Indian male narration right now.";
-      console.error("[CraftConnect TTS Error]", status, message);
-      res.status(status).json({ error: message });
+      console.error("[CraftConnect TTS Error]", message);
+      res.status(500).json({ error: message });
     }
   });
 
@@ -209,7 +184,7 @@ async function startServer() {
     console.log(
       `CraftConnect server running at http://${HOST}:${PORT} (${
         IS_PROD ? "production" : "development"
-      }) — TTS voice: ${NARRATOR_CONFIG.voice} (${NARRATOR_CONFIG.language})`
+      }) — TTS voice: ${NARRATOR_CONFIG.voice}`
     );
   });
 }
