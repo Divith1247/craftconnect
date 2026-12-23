@@ -14,6 +14,50 @@ import {
 } from 'lucide-react';
 import { formatTime } from '../data/craftFilms';
 
+// Shared module-level cache so replaying or switching views never re-fetches the same chapter audio
+const ttsAudioUrlCache = new Map();
+const ttsInFlight = new Map();
+
+async function fetchIndianMaleAudioUrl(text) {
+  const key = text.trim();
+  const cached = ttsAudioUrlCache.get(key);
+  if (cached) return cached;
+
+  const existing = ttsInFlight.get(key);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    const response = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: key })
+    });
+
+    if (!response.ok) {
+      let message = `Voice narration error (${response.status})`;
+      try {
+        const errBody = await response.json();
+        if (errBody?.error) message = errBody.error;
+      } catch {
+        // leave default status message
+      }
+      throw new Error(message);
+    }
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    ttsAudioUrlCache.set(key, url);
+    return url;
+  })();
+
+  ttsInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    ttsInFlight.delete(key);
+  }
+}
+
 function playChapterChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -50,11 +94,14 @@ export default function CraftFilmPlayer({
   const [elapsed, setElapsed] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [speechSupported, setSpeechSupported] = useState(true);
+  const [speechSupported] = useState(true);
+  const [voiceLabel, setVoiceLabel] = useState('Charon — Indian English (Male)');
 
   const rafRef = useRef(null);
   const lastTickRef = useRef(null);
   const spokenSceneRef = useRef(-1);
+  const audioRef = useRef(null);
+  const ttsRequestIdRef = useRef(0);
   const prevSignalRef = useRef(autoPlaySignal);
   const prevSlugRef = useRef(product.slug);
 
@@ -80,43 +127,64 @@ export default function CraftFilmPlayer({
   )}`;
 
   const stopSpeech = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    ttsRequestIdRef.current += 1;
+    const audio = audioRef.current;
+    if (audio) {
       try {
-        window.speechSynthesis.cancel();
+        audio.pause();
+        audio.currentTime = 0;
       } catch {
         // ignore
       }
     }
   };
 
-  const speakScene = (index) => {
-    if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return;
-    }
+  const speakScene = async (index) => {
+    if (isMuted) return;
     const scene = film.scenes[index];
     if (!scene) return;
+
+    const requestId = ttsRequestIdRef.current + 1;
+    ttsRequestIdRef.current = requestId;
+
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+
+    // Quietly pre-warm the next chapter so scene transitions play seamlessly
+    const nextScene = film.scenes[index + 1];
+    if (nextScene) {
+      fetchIndianMaleAudioUrl(nextScene.narration).catch(() => {});
+    }
+
     try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(scene.narration);
-      const voices = window.speechSynthesis.getVoices();
-      const preferred =
-        voices.find((v) => /en-IN/i.test(v.lang)) ||
-        voices.find((v) => /Google UK English|Daniel|Samantha|Moira/i.test(v.name)) ||
-        voices.find((v) => /^en/i.test(v.lang));
-      if (preferred) utterance.voice = preferred;
-      utterance.rate = 0.94;
-      utterance.pitch = 0.98;
-      utterance.volume = 0.95;
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      setSpeechSupported(false);
+      setVoiceLabel('Charon — Indian English (Male)');
+      const url = await fetchIndianMaleAudioUrl(scene.narration);
+      if (ttsRequestIdRef.current !== requestId) return;
+
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+        audioRef.current.preload = 'auto';
+      }
+      const audio = audioRef.current;
+      audio.src = url;
+      audio.volume = 0.98;
+      await audio.play();
+    } catch (err) {
+      if (ttsRequestIdRef.current !== requestId) return;
+      const msg =
+        err instanceof Error ? err.message : 'Unable to play narration audio.';
+      console.error('[CraftConnect Narration]', msg);
+      setVoiceLabel(`Narration unavailable: ${msg}`);
     }
   };
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setSpeechSupported(false);
-    }
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       stopSpeech();
@@ -466,7 +534,11 @@ export default function CraftFilmPlayer({
                 className={`film-ctrl-btn ${!isMuted ? 'is-active' : ''}`}
                 onClick={toggleMute}
                 aria-label={isMuted ? 'Unmute voiceover' : 'Mute voiceover'}
-                title={isMuted ? 'Unmute narration' : 'Mute narration'}
+                title={
+                  isMuted
+                    ? `Unmute narration (${voiceLabel})`
+                    : `Narrator: ${voiceLabel} — click to mute`
+                }
               >
                 {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
               </button>
