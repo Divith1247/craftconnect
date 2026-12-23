@@ -1,10 +1,11 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Film,
   MapPin,
   Minus,
   Plus,
@@ -13,8 +14,11 @@ import {
 } from 'lucide-react';
 
 import { products, formatPrice } from '../data/products';
+import { getCraftFilm } from '../data/craftFilms';
 import { useCart } from '../context/CartContext';
 import ProductCard from '../components/ProductCard';
+import ProductMediaGallery from '../components/ProductMediaGallery';
+import CraftFilmPlayer from '../components/CraftFilmPlayer';
 
 export default function Product() {
   const { slug } = useParams();
@@ -23,6 +27,23 @@ export default function Product() {
   const { addToCart } = useCart();
   const [qty, setQty] = useState(1);
   const [added, setAdded] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [autoPlaySignal, setAutoPlaySignal] = useState(0);
+
+  const film = product ? getCraftFilm(product.slug) : null;
+
+  useEffect(() => {
+    setActiveSlide(0);
+    setAutoPlaySignal(0);
+    setQty(1);
+    setAdded(false);
+  }, [slug]);
+
+  const watchFilmInGallery = () => {
+    setActiveSlide(1);
+    setAutoPlaySignal((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   if (!product) {
     return (
@@ -64,12 +85,13 @@ export default function Product() {
 
       <section className="container product-detail-top">
 
-        <div className="detail-image">
-          <img src={product.image} alt={product.name} />
-          <span className="detail-image-caption">
-            {product.state.toUpperCase()} / INDIA
-          </span>
-        </div>
+        <ProductMediaGallery
+          product={product}
+          film={film}
+          activeIndex={activeSlide}
+          onChangeIndex={setActiveSlide}
+          autoPlaySignal={autoPlaySignal}
+        />
 
         <div className="detail-summary">
 
@@ -139,6 +161,22 @@ export default function Product() {
 
           </div>
 
+          {film && (
+            <button
+              type="button"
+              className="watch-film-link"
+              onClick={watchFilmInGallery}
+            >
+              <span className="watch-film-icon">
+                <Film size={14} />
+              </span>
+              <span>
+                Watch making film <em>({film.durationLabel})</em>
+              </span>
+              <ArrowRight size={14} />
+            </button>
+          )}
+
           <p className="delivery-note">
             <Sparkles size={14} />
             A celebration of handmade craft.
@@ -148,6 +186,26 @@ export default function Product() {
         </div>
       </section>
 
+      {/* WIDESCREEN CRAFT FILM */}
+
+      {film && (
+        <section className="container product-story-section">
+          <div className="story-section-heading">
+            <span className="section-index">01 / THE CRAFT FILM · {film.durationLabel}</span>
+            <h2>
+              Watch how it is <em>made.</em>
+            </h2>
+            <p>
+              Step inside the workshop across five narrated chapters exploring the
+              materials, hand skills, and intricate details behind {product.name}.
+            </p>
+          </div>
+          <div className="story-film-wrap">
+            <CraftFilmPlayer product={product} film={film} isActive />
+          </div>
+        </section>
+      )}
+
       {/* CRAFT INFORMATION */}
 
       <section className="container craft-facts">
@@ -155,7 +213,7 @@ export default function Product() {
         <div className="facts-intro">
 
           <span className="section-index">
-            01 / GET TO KNOW THE CRAFT
+            {film ? '02' : '01'} / GET TO KNOW THE CRAFT
           </span>
 
           <h2>
@@ -209,7 +267,7 @@ export default function Product() {
       <section className="container highlights-section">
 
         <span className="section-index">
-          02 / WHAT MAKES IT SPECIAL
+          {film ? '03' : '02'} / WHAT MAKES IT SPECIAL
         </span>
 
         <div className="highlights-grid">
